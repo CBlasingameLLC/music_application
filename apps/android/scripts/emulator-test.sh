@@ -65,6 +65,11 @@ diagnose() {
     adb logcat -b events -d 2>/dev/null | grep -E "am_kill|am_proc_died|am_crash|am_anr|am_low_memory" | grep -E "$app|low_memory" | tail -12
     # The crash ring buffer holds Java crashes and native ones ("Fatal signal 11")
     # alike. A plain `logcat -d` tail on a chatty emulator has usually scrolled past.
+    # Who is connected to Play services' fonts provider. If the app is a client the
+    # connection is listed here, and so is the reason a death of Play services would
+    # take the app with it.
+    echo "## clients of the fonts provider"
+    adb shell dumpsys activity providers 2>/dev/null | grep -A14 "FontsProvider" | grep -E "FontsProvider|client=|proc=|stable|unstable" | head -12
     echo "## crash buffer"
     adb logcat -b crash -d 2>/dev/null | tail -60
     echo "## memory"
@@ -79,6 +84,21 @@ diagnose() {
 }
 
 step "device"
+# Google Play services is not what is under test, and on this emulator it dies at
+# random. Android kills every client of a content provider when the process hosting
+# it dies, and the app is one: the activity manager's log says "Killing
+# app.etude.practice: depends on provider com.google.android.gms/.fonts.provider.
+# FontsProvider in dying proc com.google.android.gms.persistent", a few seconds after
+# a launch, with nothing in the crash buffer. The app's WebView looks fonts up
+# through that provider when Play services is there, which is the case on this image
+# and not on a Fire tablet, which has none. So the image's Play services is switched
+# off before anything runs, which also makes the emulator closer to the tablet.
+if adb shell pm list packages com.google.android.gms | grep -q 'package:com.google.android.gms$'; then
+  adb shell pm disable-user --user 0 com.google.android.gms 2>&1 | tail -1
+  adb shell am force-stop com.google.android.gms
+  sleep 3
+  adb shell pm list packages -d | grep -E 'com.google.android.gms$' | sed 's/^/  disabled: /'
+fi
 # Nothing that can cover the app or turn the screen off during a run: crash and
 # ANR dialogs take focus on a slow emulator, and a locked or dark screen makes a
 # WebView report a 0x0 viewport.
