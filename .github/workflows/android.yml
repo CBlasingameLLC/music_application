@@ -166,7 +166,24 @@ jobs:
 
       - name: Assemble the debug and release APKs
         working-directory: apps/android/android
-        run: ./gradlew assembleDebug assembleRelease --console=plain
+        # Maven Central answers "429 Too Many Requests" to a busy runner pool now
+        # and then, and a cold build asks it for everything: a pull request's
+        # Gradle cache is read-only, and `main` has not written one until the
+        # first run on it. Gradle keeps what it did download, so each attempt
+        # starts further along. Only a failed download is retried; a compile
+        # error would fail the same way again, so it stops at once.
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug assembleRelease --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ] || ! grep -qE 'Received status code 429|Could not (GET|HEAD)|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            echo "::warning::A dependency download failed (attempt $attempt of 3); trying again in $((attempt * 45))s."
+            sleep $((attempt * 45))
+          done
 
       - name: Collect
         id: collect
