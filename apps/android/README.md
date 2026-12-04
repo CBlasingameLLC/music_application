@@ -120,6 +120,12 @@ guess about which number to trust. It has an escape hatch — **Try anyway** —
 a guard that wrongly judged a working device would lock its owner out of their own
 app.
 
+One Fire HD 10 (13th gen, Fire OS 8) has reported **Chromium 148** under
+**Diagnostics → Engine**, well above the floor. That is a single reading from one
+tablet, reported by hand; it says nothing about other Fire models or older Fire OS
+releases, which is what the guard is for. (The *App shell* row on the same page
+says whether a reading came from the installed app or from the browser.)
+
 ## Building
 
 Needs: Node 22, pnpm 10, JDK 21, the Android SDK (platform 36, build-tools 36.0.0).
@@ -201,11 +207,14 @@ reuses the unofficial build.
 | Drills, deep links, reload, history, borderless, data survives a restart — **in the real WebView** | `e2e/native.mjs` over adb (`TARGET=android`) | every build |
 | The release build installs, reaches the foreground, does not crash | `emulator-test.sh` | every build |
 | Behaviour on Android 11, the Fire OS 8 base | same, informational | every build, not a gate |
-| **Behaviour on the Fire tablet itself** | nothing | **unverified** |
+| Engine version on a Fire HD 10 (Fire OS 8) | a person reading **Diagnostics → Engine** | Chromium 148: one reading, reported by hand |
+| **Everything else on the Fire tablet** (borderless look, Web MIDI, microphone prompt, share sheet) | nothing | **unverified** |
 
 What no automated test here can know, because it depends on Amazon's software and
-the tablet in your hands: the version of the Fire's WebView (the guard and the
-Diagnostics page exist to find out), whether Web MIDI is exposed to it, whether
-the share sheet offers somewhere to save the exported log, and how the microphone
-prompt behaves. Run **Diagnostics → Copy report** on the tablet; it settles most
-of these in one paste.
+the tablet in your hands: whether the tablet's WebView exposes Web MIDI, whether
+the share sheet offers somewhere to save the exported log, how the microphone
+prompt behaves, and whether the system bars really stay hidden. (The engine
+version is the one thing already read off a tablet; see
+[the engine guard](#the-engine-guard).) Run **Diagnostics → Copy report** on the
+tablet; it settles most of these in one paste, and its *App shell* row says whether
+the report came from the installed app or from the browser.

@@ -75,7 +75,7 @@ Requires Android 7.0 or newer. It works with the network off and keeps its data 
 
 Open **Diagnostics** (link on the Today screen) and read the first rows: *App shell* should say "Étude Android app" and *Engine* should say "new enough".
 
-If the app instead opens to a page titled **"Étude needs a newer web engine"**, the device's WebView is older than Chromium 111, which the app's theme needs. That page prints the version it found; please report it. Amazon doesn't document which Chromium Fire OS 8's WebView ships, so this build is also how that gets answered.
+If the app instead opens to a page titled **"Étude needs a newer web engine"**, the device's WebView is older than Chromium 111, which the app's theme needs. That page prints the version it found; please report it. (One Fire HD 10 on Fire OS 8 reported Chromium 148 under Diagnostics → Engine; this page is for tablets whose engine is older.)
 
 ## Verify the download
 
@@ -91,7 +91,7 @@ Signing certificate (SHA-256), for this build only:
 
 Version $version, built by CI from commit $short${run:+ (workflow run $run)}. Before a build like this is published, CI runs the unit tests, the typecheck, the browser smoke and layout suites, and installs the APK on an Android 14 emulator, where the debug build of the same code is driven end to end inside the real WebView: every drill route, reloads and deep links, back navigation, hidden system bars, and data surviving a force-stop. The same APK is also installed on an Android 11 emulator, whose stock WebView is Chromium 83, too old for the theme; there the app is expected to stop at the "needs a newer web engine" page rather than draw a broken screen.
 
-It has **not** been run on a Fire tablet. That is what this build is for.
+On a Fire tablet, the only reading so far is the engine: one Fire HD 10 on Fire OS 8 reported Chromium 148 under Diagnostics → Engine. The borderless layout, Web MIDI, the microphone prompt and where the share sheet can save the exported log have **not** been confirmed on a tablet yet. That is what this build is for.
 NOTES
     ;;
 
