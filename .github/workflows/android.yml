@@ -40,7 +40,18 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/android.yml'
+  # Run workflow, in the Actions tab. By default it only builds and tests. With
+  # "prerelease" on it also publishes an UNOFFICIAL pre-release: a one-tap APK
+  # download for trying the app, signed with a throwaway key (see below).
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: >-
+          Publish an UNOFFICIAL pre-release. Throwaway signing key: a later release
+          cannot be installed over it, so moving on means uninstalling it and losing
+          its data. For trying the app, not keeping it.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -118,7 +129,9 @@ jobs:
         env:
           # The release key is for main and nothing else: a pull request can
           # change the build, and should not be able to sign with the real key.
-          OFFICIAL_ALLOWED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          # Nor does a trial pre-release use it: whatever is published from an
+          # unofficial build must not share an identity with the real app.
+          OFFICIAL_ALLOWED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.prerelease }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -156,6 +169,7 @@ jobs:
         run: ./gradlew assembleDebug assembleRelease --console=plain
 
       - name: Collect
+        id: collect
         env:
           VERSION: ${{ steps.version.outputs.version }}
           MODE: ${{ steps.signing.outputs.mode }}
@@ -164,6 +178,8 @@ jobs:
           suffix=""; [ "$MODE" = official ] || suffix="-unofficial"
           cp apps/android/android/app/build/outputs/apk/release/app-release.apk "dist/etude-$VERSION$suffix.apk"
           cp apps/android/android/app/build/outputs/apk/debug/app-debug.apk "dist/etude-$VERSION-debug.apk"
+          # The one to put on a device. The debug build is for the emulator job.
+          echo "installable=dist/etude-$VERSION$suffix.apk" >> "$GITHUB_OUTPUT"
           ls -la dist
 
       # Not just "did Gradle exit 0": see apps/android/scripts/verify-apk.sh for
@@ -192,10 +208,25 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Both APKs, zipped, for the emulator job to download.
       - uses: actions/upload-artifact@v4
         with:
           name: android-apks
           path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      # The APK on its own, NOT zipped, for a person. GitHub serves every artifact
+      # as a .zip, and an Android installer handed a .zip says "The package archive
+      # file is invalid" — which is what installing the zip above does. Uploaded with
+      # `archive: false` (upload-artifact v7), the artifact is the file itself and is
+      # named after it, so the Actions tab offers etude-<version>-unofficial.apk to
+      # tap. (Downloading from the Actions tab needs a GitHub login; a Release does
+      # not, which is why releases exist.)
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.collect.outputs.installable }}
+          archive: false
           if-no-files-found: error
           retention-days: 14
 
@@ -233,20 +264,27 @@ jobs:
   release:
     name: Publish the release
     needs: [build, emulator]
+    # Two ways in, and only two. A push to main publishes the official release when
+    # its version has no tag yet. A person pressing "Run workflow" with
+    # `prerelease` on publishes a clearly-labelled trial build, whichever branch
+    # they ran it on. Nothing publishes from a pull request.
     if: >-
-      github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main'
-      && needs.build.outputs.released == 'false'
+      (github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && needs.build.outputs.released == 'false')
+      || (github.event_name == 'workflow_dispatch' && inputs.prerelease)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Refuse to publish an unofficial build
-        if: needs.build.outputs.signing != 'official'
+      - name: Refuse to publish an unofficial build as a release
+        if: needs.build.outputs.signing != 'official' && !inputs.prerelease
         run: |
-          echo "::error title=No release signing key::Version ${{ needs.build.outputs.version }} has no release yet, but this run had no signing secrets, so its APK is signed with a throwaway key. Publishing it would hand out an app that cannot be updated in place. Add the four ANDROID_* secrets (apps/android/scripts/make-keystore.sh creates them), then use 'Re-run all jobs' — 'Re-run failed jobs' would reuse the unofficial build."
+          echo "::error title=No release signing key::Version ${{ needs.build.outputs.version }} has no release yet, but this run had no signing secrets, so its APK is signed with a throwaway key. Publishing it as the release would hand out an app that cannot be updated in place. Either add the four ANDROID_* secrets (apps/android/scripts/make-keystore.sh creates them) and use 'Re-run all jobs' ('Re-run failed jobs' would reuse the unofficial build), or run this workflow by hand with 'Publish an UNOFFICIAL pre-release' on, for a trial build."
           exit 1
+
+      # For the notes script; the artifacts below are the APKs themselves.
+      - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
@@ -259,36 +297,32 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           TAG: ${{ needs.build.outputs.tag }}
           FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+          PRERELEASE: ${{ inputs.prerelease && 'true' || 'false' }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          apk="dist/etude-$VERSION.apk"
+          if [ "$PRERELEASE" = "true" ]; then
+            kind=unofficial
+            name="etude-$VERSION-unofficial.apk"
+            tag="v$VERSION-unofficial.$RUN_NUMBER"
+            title="Étude $VERSION (unofficial trial build $RUN_NUMBER)"
+            # A pre-release is never "latest", and its notes are the warning,
+            # not a changelog.
+            flags=(--prerelease)
+          else
+            kind=official
+            name="etude-$VERSION.apk"
+            tag="$TAG"
+            title="Étude $VERSION"
+            flags=(--latest --generate-notes)
+          fi
+          apk="dist/$name"
           test -f "$apk"
-          (cd dist && sha256sum "etude-$VERSION.apk" > "etude-$VERSION.apk.sha256")
-          checksum="$(cut -d' ' -f1 "dist/etude-$VERSION.apk.sha256")"
-          cat > notes.md <<NOTES
-          ## Install on an Android tablet or phone
-
-          1. Download **etude-$VERSION.apk** below, on the device.
-          2. Open it. Android will ask to allow installs from this source: allow it for the browser or file manager you used. On a Fire tablet this is *Settings → Security & Privacy → Apps from Unknown Sources* (the wording varies slightly between Fire OS versions).
-          3. Tap **Install**, then **Open**.
-
-          Requires Android 7.0 or newer. Étude works with the network off, and keeps its data on the device: updating by installing a newer APK over it keeps your progress; uninstalling removes it, so use *Diagnostics → Export log* first if you want to keep it.
-
-          ## Verify the download
-
-          SHA-256 of the APK:
-
-              $checksum
-
-          Signing certificate (SHA-256), the same for every release:
-
-              $FINGERPRINT
-
-          If a later release shows a different certificate, Android will refuse to install it over this one. That is the check doing its job.
-          NOTES
-          gh release create "$TAG" "$apk" "dist/etude-$VERSION.apk.sha256" \
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          checksum="$(cut -d' ' -f1 "dist/$name.sha256")"
+          bash apps/android/scripts/release-notes.sh "$kind" "$VERSION" "$checksum" "$FINGERPRINT" "$GITHUB_SHA" "$RUN_NUMBER" > notes.md
+          gh release create "$tag" "$apk" "dist/$name.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Étude $VERSION" \
+            --title "$title" \
             --notes-file notes.md \
-            --generate-notes \
-            --latest
+            "${flags[@]}"

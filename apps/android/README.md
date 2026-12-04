@@ -11,6 +11,16 @@ Everything it stores stays on the device, and it works with the network off.
 
 ## Install on the Fire tablet
 
+**Where the file comes from.** A [Release](../../releases) is the normal route: one
+tap on the `.apk`, no login. Before there is one, a pull request's build can be
+fetched from the **Actions** tab (open the run, then *Artifacts*): take
+`etude-<version>-unofficial.apk`, which is the APK itself. **Do not install
+`android-apks`.** That artifact is a `.zip` holding both builds, made for the
+emulator test, and Android cannot install a zip: it says *"App installation failed.
+The package archive file is invalid."* (GitHub wraps every ordinary artifact in a
+zip; the APK artifact is uploaded with `archive: false` precisely so it is not.)
+Artifacts need a GitHub login to download and expire after 14 days.
+
 1. On the tablet, open the [latest release](../../releases/latest) in Silk and
    download `etude-<version>.apk`.
 2. Android asks to allow installs from this source. Allow it for the app you
@@ -152,6 +162,17 @@ The `Android` workflow builds, verifies, runs the APK on an emulator, and — on
 `etude-<version>.apk` and its SHA-256. Nothing is published from a pull request and
 no version is published twice. `versionCode` is derived from the version
 (`major·10000 + minor·100 + patch`, so keep minor and patch under 100).
+
+### A trial build, without a key
+
+To get an APK onto a tablet before the permanent key exists: **Actions → Android →
+Run workflow**, tick **Publish an UNOFFICIAL pre-release**. It builds, runs the same
+emulator tests, and publishes `etude-<version>-unofficial.apk` as a *pre-release*
+(tag `v<version>-unofficial.<run>`, never marked latest) whose notes lead with the
+warning. It is signed with a throwaway key, never the real one, so **nothing can
+ever update it**: moving to an official release means uninstalling it and losing
+its data. This is deliberately a button a person presses rather than something a
+pull request does, and it works once the workflow is on `main`.
 
 ### The signing key
 
