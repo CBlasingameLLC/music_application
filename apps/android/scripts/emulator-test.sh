@@ -31,6 +31,13 @@ step() { printf '\n######## %s\n' "$*"; }
 fail() { echo "  FAIL  $*"; failed=1; }
 launch() { adb shell am start -W -n "$activity" | grep -E "Status|Activity|TotalTime|Error"; }
 
+# The whole log, from the start, for anyone who needs to read what led up to a
+# failure. Kept as an artifact: on a failure the useful line is rarely the last.
+adb logcat -c
+adb logcat -v threadtime -b all > "$shots/logcat.txt" 2>&1 &
+logcat_pid=$!
+trap 'kill "$logcat_pid" 2>/dev/null || true' EXIT
+
 # What the device was doing when something went wrong. A CI emulator is slow and
 # shared, and the failures that matter on it ("the page is 0x0", "the target
 # closed") look the same whether the app is at fault or the emulator is, until
@@ -45,6 +52,15 @@ diagnose() {
     adb shell dumpsys activity activities | grep -E "ResumedActivity|mFocusedApp|topResumedActivity|state=" | head -12
     echo "## process"
     adb shell pidof "$app" || echo "(no process)"
+    # Why the OS says the app's last process ended: CRASH, CRASH_NATIVE, LOW_MEMORY,
+    # USER_REQUESTED (force-stop), SIGNALED, ... This is the line that turns "the
+    # process is gone" into a cause.
+    echo "## how the last processes ended (ApplicationExitInfo)"
+    adb shell dumpsys activity exit-info "$app" 2>/dev/null | grep -E "reason=|description=|timestamp=|pid=|status=" | head -24
+    # The crash ring buffer holds Java crashes and native ones ("Fatal signal 11")
+    # alike. A plain `logcat -d` tail on a chatty emulator has usually scrolled past.
+    echo "## crash buffer"
+    adb logcat -b crash -d 2>/dev/null | tail -60
     echo "## memory"
     adb shell dumpsys meminfo "$app" 2>/dev/null | grep -E "TOTAL|Native Heap|Dalvik Heap" | head -4
     adb shell cat /proc/meminfo | grep -E "MemAvailable|MemTotal"
@@ -61,6 +77,10 @@ step "device"
 # ANR dialogs take focus on a slow emulator, and a locked or dark screen makes a
 # WebView report a 0x0 viewport.
 adb shell settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
+# Android shows "Viewing full screen" the first time an app hides the bars, and
+# keeps showing it until it is dismissed. A person taps "Got it"; a test would be
+# left with a system window holding focus. Mark it as already seen.
+adb shell settings put secure immersive_mode_confirmations confirmed >/dev/null 2>&1 || true
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
 # A CI emulator draws in software, and a 2560x1600 surface is four times the
@@ -90,6 +110,9 @@ step "debug build: the same suite the desktop runs, against the real WebView"
 
 step "debug build: force-stop, relaunch, is the data still there"
 adb shell am force-stop "$app"
+# Wait until the process is really gone before starting another: a launch that
+# overlaps the old process's last moments is a different test.
+for _ in $(seq 1 20); do adb shell pidof "$app" >/dev/null 2>&1 || break; sleep 0.5; done
 sleep 2
 launch
 ( cd "$web" && TARGET=android PHASE=read node e2e/native.mjs ) || { fail "data did not survive a restart"; diagnose restart; }

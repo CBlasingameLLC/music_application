@@ -120,6 +120,12 @@ if (TARGET === 'android') {
   console.log(`  info  page state: ${JSON.stringify(now)}`);
 }
 
+// When the page goes away mid-run, say so at that moment, so it can be lined up
+// with the device log. "Target page, context or browser has been closed" on its
+// own says only that something ended, not when or why.
+page.on('close', () => console.log(`  warn  the page closed at ${new Date().toISOString().slice(11, 23)}`));
+page.on('crash', () => console.log(`  warn  the page CRASHED at ${new Date().toISOString().slice(11, 23)}`));
+
 const problems = [];
 page.on('pageerror', (e) => problems.push(`pageerror: ${String(e).slice(0, 200)}`));
 page.on('console', (m) => {
@@ -176,7 +182,10 @@ try {
     });
   } else if (PHASE === 'read') {
     await section('persistence across a restart', async () => {
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      // No navigation: the app has just been launched and is already at `/`. A
+      // `goto` here is a second load of the page it is still loading, which tests
+      // that race and not the question being asked — does the data survive.
+      await page.waitForFunction(() => document.readyState === 'complete', undefined, { timeout: 30_000 });
       const stored = await page.evaluate(() => new Promise((resolve) => {
         const open = indexedDB.open('etude-native-e2e', 1);
         open.onerror = () => resolve(null);
