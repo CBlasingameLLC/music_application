@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -25,6 +26,25 @@
             </intent-filter>
 
         </activity>
+
+        <!-- AppCompat registers an initializer that, at startup, connects to Google
+             Play services' fonts provider to download an emoji font for native text.
+             This app is a WebView: it draws no native emoji text, so the connection
+             buys nothing, and it has a cost. Android kills every client of a content
+             provider when the process hosting it dies, and Play services does die (an
+             update, a crash, memory pressure). On a CI emulator that took the app down
+             mid-run, with no crash logged and the log line "depends on provider
+             com.google.android.gms/.fonts.provider.FontsProvider in dying proc". Without
+             Play services (a Fire tablet) it would only be a startup cost. Removed. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
 
         <provider
             android:name="androidx.core.content.FileProvider"

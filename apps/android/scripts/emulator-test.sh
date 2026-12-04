@@ -57,6 +57,12 @@ diagnose() {
     # process is gone" into a cause.
     echo "## how the last processes ended (ApplicationExitInfo)"
     adb shell dumpsys activity exit-info "$app" 2>/dev/null | grep -E "reason=|description=|timestamp=|pid=|status=" | head -24
+    # Who ended it, from the activity manager's own event log. A process that
+    # vanishes with nothing in the crash buffer was killed, and this names the killer
+    # ("stop <app> due to from pid", "depends on provider <p> in dying proc <q>",
+    # "low memory"). It is where the last mystery of this kind was solved.
+    echo "## what the activity manager says about the app"
+    adb logcat -b events -d 2>/dev/null | grep -E "am_kill|am_proc_died|am_crash|am_anr|am_low_memory" | grep -E "$app|low_memory" | tail -12
     # The crash ring buffer holds Java crashes and native ones ("Fatal signal 11")
     # alike. A plain `logcat -d` tail on a chatty emulator has usually scrolled past.
     echo "## crash buffer"

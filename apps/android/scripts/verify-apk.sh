@@ -133,6 +133,17 @@ else
     has '^application-debuggable' "$badging"
 fi
 
+# The manifest as the installer sees it. Libraries contribute entries a person never
+# wrote, so what ships is read from the APK, not from the source manifest.
+manifest="$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk" 2>&1)"
+# AppCompat registers an initializer that connects to Google Play services' fonts
+# provider at startup. The app draws no native emoji, and Android kills every client
+# of a provider whose process dies — so when Play services died on a CI emulator it
+# took the app with it ("depends on provider ...FontsProvider in dying proc").
+expect "no startup dependency on Google Play services' fonts provider" \
+  "the EmojiCompat initializer is back: the app will be killed whenever Play services dies" \
+  lacks 'EmojiCompatInitializer' "$manifest"
+
 # --- contents ----------------------------------------------------------------
 listing="$(unzip -Z1 "$apk")"
 for required in assets/public/index.html assets/public/unsupported.html \
