@@ -8,6 +8,12 @@ inputs:
   api-level:
     description: Android API level of the emulator image
     required: true
+  target:
+    description: >-
+      System image flavour: `default` (AOSP, no Google Play services, like a Fire
+      tablet) or `google_apis`.
+    required: false
+    default: google_apis
 
 runs:
   using: composite
@@ -42,7 +48,7 @@ runs:
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: ${{ inputs.api-level }}
-        target: google_apis
+        target: ${{ inputs.target }}
         arch: x86_64
         profile: Nexus 10
         disable-animations: true

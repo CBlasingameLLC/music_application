@@ -249,6 +249,11 @@ jobs:
 
   # The gate: a current Android. The debug build is driven with the full suite
   # and the release build is installed, launched and checked from outside.
+  #
+  # On an AOSP image, not Google's: a Fire tablet has no Google Play services, and
+  # on the google_apis image they die at random and take the app with them (Android
+  # kills the clients of a provider in a dying process), which made this gate fail
+  # on a fault of the emulator, not of the app.
   emulator:
     name: Emulator, Android 14
     needs: build
@@ -259,6 +264,7 @@ jobs:
       - uses: ./.github/actions/android-emulator
         with:
           api-level: 34
+          target: default
 
   # Information, not a gate. Android 11 is the base of Fire OS 8, so this is the
   # nearest a CI runner gets to the tablet — but an emulator image's stock WebView

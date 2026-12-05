@@ -84,20 +84,20 @@ diagnose() {
 }
 
 step "device"
-# Google Play services is not what is under test, and on this emulator it dies at
-# random. Android kills every client of a content provider when the process hosting
-# it dies, and the app is one: the activity manager's log says "Killing
-# app.etude.practice: depends on provider com.google.android.gms/.fonts.provider.
-# FontsProvider in dying proc com.google.android.gms.persistent", a few seconds after
-# a launch, with nothing in the crash buffer. The app's WebView looks fonts up
-# through that provider when Play services is there, which is the case on this image
-# and not on a Fire tablet, which has none. So the image's Play services is switched
-# off before anything runs, which also makes the emulator closer to the tablet.
+# Whether this image carries Google Play services is the one thing about it worth
+# printing, because it is the difference between the two emulator jobs. The Android
+# 14 gate runs on an AOSP image with none, as a Fire tablet has none. The google_apis
+# image has them, and there they die at random: Android kills every client of a
+# provider the dying process hosts ("Killing app.etude.practice: depends on provider
+# com.google.android.gms/.fonts.provider.FontsProvider in dying proc
+# com.google.android.gms.persistent"), a few seconds after a launch, with nothing in
+# the crash buffer. Switching them off from this script was tried and is not the
+# answer: Google's own apps then post "Enable Google Play services" notifications,
+# and a heads-up notification pulls the status bar over the app.
 if adb shell pm list packages com.google.android.gms | grep -q 'package:com.google.android.gms$'; then
-  adb shell pm disable-user --user 0 com.google.android.gms 2>&1 | tail -1
-  adb shell am force-stop com.google.android.gms
-  sleep 3
-  adb shell pm list packages -d | grep -E 'com.google.android.gms$' | sed 's/^/  disabled: /'
+  echo "  Play services: present (the image is google_apis)"
+else
+  echo "  Play services: none (an AOSP image, like a Fire tablet)"
 fi
 # Nothing that can cover the app or turn the screen off during a run: crash and
 # ANR dialogs take focus on a slow emulator, and a locked or dark screen makes a
