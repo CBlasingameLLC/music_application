@@ -98,6 +98,12 @@ digital piano. Two things follow from that:
   **Bluetooth** MIDI adapter, since USB MIDI has a documented defect on this
   tablet family.
 
+- **Sound is not a general input.** Notes reach the app from MIDI or the
+  on-screen keyboard. The only microphone path is the Independence Lab's fallback,
+  which hears *when* each hand struck, not which notes; a single-note pitch
+  listener exists in code but no screen uses it. **Diagnostics → Microphone**
+  shows whether sound reaches the app at all.
+
 ## Content and copyright
 
 Compositions in the bundled library are public domain, with each file's

@@ -62,6 +62,7 @@ mkdirSync(OUT, { recursive: true });
 
 let page;
 let desktopContext = null;
+let androidDevice = null;
 let teardown = async () => {};
 
 if (TARGET === 'android') {
@@ -70,6 +71,7 @@ if (TARGET === 'android') {
     console.error('no Android device attached: `adb devices` is empty');
     process.exit(2);
   }
+  androidDevice = device;
   console.log(`\n(android ${device.model()} ${device.serial()}, attaching to ${APP_ID})`);
   const webview = await device.webView({ pkg: APP_ID }, { timeout: 90_000 });
   page = await webview.page();
@@ -163,6 +165,37 @@ async function section(title, body) {
   const fresh = problems.slice(before);
   check(fresh.length === 0, 'no console errors, failed requests or 4xx/5xx',
     `${fresh.length} problem(s): ${fresh.slice(0, 10).join(' | ')}`);
+}
+
+/**
+ * Tap "While using the app" on Android's permission dialog, the way a person
+ * does. The dialog belongs to another app, so it is found through the UI tree
+ * (`uiautomator dump`) and tapped by its bounds. Returns what it tapped, or null
+ * if no dialog appeared within the time (already granted, or never asked).
+ */
+async function tapAllowOnPermissionDialog(device, timeoutMs = 15_000) {
+  const bounds = String.raw`[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`;
+  const wanted = [
+    ['While using the app', new RegExp(String.raw`resource-id="com\.android\.permissioncontroller:id/permission_allow_foreground_only_button"` + bounds)],
+    ['Allow', new RegExp(String.raw`resource-id="com\.android\.permissioncontroller:id/permission_allow_button"` + bounds)],
+    ['Allow', new RegExp(String.raw`resource-id="com\.android\.packageinstaller:id/permission_allow_button"` + bounds)],
+    ['Allow (by its text)', new RegExp(String.raw`text="(?:While using the app|Allow)"` + bounds)],
+  ];
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    await device.shell('uiautomator dump /sdcard/etude-ui.xml').catch(() => undefined);
+    const xml = (await device.shell('cat /sdcard/etude-ui.xml').catch(() => Buffer.alloc(0))).toString();
+    for (const [label, re] of wanted) {
+      const m = re.exec(xml);
+      if (!m) continue;
+      const x = Math.round((Number(m[1]) + Number(m[3])) / 2);
+      const y = Math.round((Number(m[2]) + Number(m[4])) / 2);
+      await device.shell(`input tap ${x} ${y}`);
+      return label;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+  return null;
 }
 
 try {
@@ -384,6 +417,51 @@ try {
       }
       await shot('diagnostics');
     });
+
+    // ----------------------------------------------------------------------
+    // Informational, not a gate: a CI emulator has no microphone to speak of, so
+    // what it hears says nothing about a tablet. What it can show is the part that
+    // is the app's own — the permission request crossing from the page, through
+    // Capacitor's bridge, to Android's dialog and back — which is the first thing
+    // that has to work before any sound can. The result is printed so it can be
+    // read, and promoted to a check once it has been seen to be stable.
+    if (TARGET === 'android' && androidDevice) {
+      await section('microphone permission, through the real WebView (informational)', async () => {
+        const note = (m) => console.log(`  info  ${m}`);
+        try {
+          await page.goto(`${BASE}/diagnostics/`, { waitUntil: 'networkidle' });
+          await page.getByTestId('mic-test-start').click({ timeout: 15_000 });
+
+          const tapped = await tapAllowOnPermissionDialog(androidDevice);
+          note(tapped
+            ? `the system permission dialog appeared; tapped "${tapped}"`
+            : 'no system permission dialog appeared (already granted, or never asked)');
+
+          const outcome = await Promise.any([
+            page.getByTestId('mic-meter').waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'listening'),
+            page.getByTestId('mic-test-error').waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'refused'),
+          ]).catch(() => 'neither');
+
+          if (outcome === 'listening') {
+            const engine = (await page.getByTestId('mic-test-context').textContent().catch(() => '')) ?? '';
+            await page.waitForTimeout(3500);
+            const level = (await page.getByTestId('mic-level-text').textContent().catch(() => '')) ?? '';
+            note(`the microphone opened: audio engine ${engine.trim()}; the meter reads "${level.trim()}"`);
+            await page.getByTestId('mic-test-stop').click();
+            const summary = (await page.getByTestId('mic-test-summary').textContent().catch(() => '')) ?? '';
+            note(summary.trim());
+          } else if (outcome === 'refused') {
+            const error = (await page.getByTestId('mic-test-error').textContent().catch(() => '')) ?? '';
+            note(`the microphone was refused: ${error.trim()}`);
+          } else {
+            note('the test neither started listening nor reported an error within 15 s');
+          }
+          await shot('microphone');
+        } catch (error) {
+          note(`the microphone check could not run: ${String(error).split('\n')[0]}`);
+        }
+      });
+    }
 
     // ----------------------------------------------------------------------
     if (TARGET === 'android') {

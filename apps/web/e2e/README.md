@@ -24,6 +24,7 @@ pnpm --filter @etude/web build && pnpm --filter @etude/web start -p 3311 &
 pnpm --filter @etude/web test:e2e                    # smoke flows, as a Fire HD 10
 DEVICE=galaxy-tab-s9 pnpm --filter @etude/web test:e2e   # same flows, another tablet
 pnpm --filter @etude/web test:layout                 # every route × six devices
+pnpm --filter @etude/web test:mic                    # a synthesized piano into the microphone path
 DEVICE=fire-hd-10 pnpm --filter @etude/web test:layout -- --verbose
 ```
 
@@ -38,6 +39,14 @@ under the fixed bottom bar, the dark theme resolved, touch emulation actually on
 and that Chromium considers the manifest installable. **It breaks each of those
 on purpose first and refuses to run if it does not notice** — a lint that has
 only ever passed has proven nothing.
+
+`mic.mjs` feeds Chromium a synthesized piano through its fake audio capture
+(`--use-file-for-fake-audio-capture`) and drives **Diagnostics → Microphone** and
+the Independence Lab's microphone button: permission, audio engine, level,
+attacks heard in each register, the `Copy report` line, and the message a refused
+permission shows. It proves the app's listening works *given a signal*. It cannot
+prove a tablet's microphone delivers one, or that thresholds tuned on a
+synthesized piano suit a real one; the on-device test answers those.
 
 ### Two traps this has already fallen into
 

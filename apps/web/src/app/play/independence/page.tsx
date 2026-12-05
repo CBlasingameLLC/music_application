@@ -13,7 +13,7 @@
  */
 
 import Link from 'next/link';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LADDERS, flattenScore, generateDrill, gradeDrill, judgeIndependence, keyboardSpan,
   modeMeta, onsetClusters,
@@ -23,6 +23,8 @@ import { ScoreView } from '@/components/ScoreView';
 import { Keyboard } from '@/components/Keyboard';
 import { useTakeRecorder, type PitchResolver } from '@/lib/input/useTakeRecorder';
 import { MicBandSource } from '@/lib/input/micBands';
+import { describeMicError } from '@/lib/input/micCapture';
+import { MicMeter, useMicSnapshot } from '@/components/MicMeter';
 import { useRecordAttempt, useEtudeState, ladderStateFor } from '@/db/store';
 import { input } from '@/lib/input/manager';
 import { audio } from '@/lib/audio';
@@ -90,6 +92,19 @@ export default function IndependenceLabPage() {
   const recorder = useTakeRecorder(question?.tempo ?? null, resolvePitch);
   const [mic, setMic] = useState<MicBandSource | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
+  const [micStarting, setMicStarting] = useState(false);
+  const micSnapshot = useMicSnapshot(mic);
+
+  // Leaving the page must not leave the microphone open: Android keeps its
+  // "microphone in use" indicator on, and the battery pays for it.
+  const micRef = useRef<MicBandSource | null>(null);
+  micRef.current = mic;
+  useEffect(() => () => {
+    const open = micRef.current;
+    if (!open) return;
+    open.stop();
+    input.unregister(open.id);
+  }, []);
 
   const begin = useCallback(() => {
     setReport(null);
@@ -109,8 +124,9 @@ export default function IndependenceLabPage() {
       setMic(null);
       return;
     }
-    if (!question) return;
+    if (!question || micStarting) return;
     setMicError(null);
+    setMicStarting(true);
     // The exercise's own register boundary is the band boundary, which is what
     // keeps one number serving a MIDI note, an on-screen key and a spectrum
     // split alike.
@@ -120,9 +136,11 @@ export default function IndependenceLabPage() {
       input.register(source);
       setMic(source);
     } catch (error) {
-      setMicError(error instanceof Error ? error.message : 'Microphone unavailable.');
+      setMicError(describeMicError(error));
+    } finally {
+      setMicStarting(false);
     }
-  }, [mic, question]);
+  }, [mic, micStarting, question]);
 
   const finishTake = useCallback(async () => {
     const take = recorder.stop();
@@ -257,7 +275,7 @@ export default function IndependenceLabPage() {
               }`}
               data-testid="toggle-mic"
             >
-              {mic ? 'Listening' : 'Listen through the microphone'}
+              {mic ? 'Listening (tap to stop)' : micStarting ? 'Waiting for permission…' : 'Listen through the microphone'}
             </button>
             {saving && <span className="text-sm text-ink-faint">Saving…</span>}
           </section>
@@ -267,13 +285,30 @@ export default function IndependenceLabPage() {
           )}
 
           {mic && (
-            <p className="mt-3 rounded-xl bg-raised px-4 py-3 text-sm text-ink-dim">
-              Listening for attacks in two registers, split at the exercise&rsquo;s
-              own boundary. This measures <em>when</em> each hand played and
-              which one — not which notes, so timing and independence are graded
-              and note accuracy is taken on trust. Play over Bluetooth MIDI when
-              you can; this is the fallback.
-            </p>
+            <div className="mt-3 rounded-xl bg-raised px-4 py-3 text-sm text-ink-dim" data-testid="mic-panel">
+              <p>
+                Listening for attacks in two registers, split at the exercise&rsquo;s
+                own boundary. This measures <em>when</em> each hand played and
+                which one — not which notes, so timing and independence are graded
+                and note accuracy is taken on trust. Play over Bluetooth MIDI when
+                you can; this is the fallback.
+              </p>
+              {micSnapshot && (
+                <div className="mt-3">
+                  <MicMeter snapshot={micSnapshot} />
+                  {!recorder.recording && (
+                    <p className="mt-2 text-xs text-ink-faint">
+                      Press <strong>Start playing</strong> to begin the take: attacks are
+                      only counted towards your result while it is running.
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs text-ink-faint">
+                    Nothing moving on the meter? <Link href="/diagnostics" className="underline">
+                    Diagnostics → Microphone</Link> shows whether sound is reaching the app.
+                  </p>
+                </div>
+              )}
+            </div>
           )}
 
           {report && <Verdicts report={report} />}
