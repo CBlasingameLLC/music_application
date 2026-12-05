@@ -26,6 +26,8 @@ export * from './grading/independence';
 
 export * from './input/types';
 export * from './input/onsetPicker';
+export * from './input/level';
+export * from './input/micDiagnosis';
 export * from './analytics/fold';
 export * from './analytics/series';
 export * from './device/engine';

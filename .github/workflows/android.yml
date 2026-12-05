@@ -1,0 +1,351 @@
+name: Android
+
+# The Android app: the web build, bundled into a WebView shell and signed as an
+# APK. Three jobs, in order:
+#
+#   build      static export -> Capacitor -> Gradle -> sign -> verify the files
+#   emulator   install them on real Android and drive the app (debug build is
+#              inspectable, so it gets the full suite; release is checked from
+#              outside, because that is how it can be)
+#   release    publish the APK as a GitHub Release, only from main, only when
+#              apps/android/package.json carries a version that has no tag yet
+#
+# Releasing is therefore "change the version, merge". Nothing here publishes on a
+# pull request, and nothing publishes the same version twice.
+#
+# Signing: the release key comes from repository secrets and is used only on
+# main. Everything else — pull requests, forks, a main without secrets — is
+# signed with a throwaway key generated for the run, and is labelled unofficial
+# everywhere it appears. The release job refuses to publish an unofficial build:
+# a release signed with a key nobody keeps is one that cannot be updated in
+# place, and the person who installs it loses their data to find that out.
+# Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+# ANDROID_KEY_PASSWORD. apps/android/scripts/make-keystore.sh creates them.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/android/**'
+      - 'apps/web/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - 'apps/web/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/android.yml'
+  # Run workflow, in the Actions tab. By default it only builds and tests. With
+  # "prerelease" on it also publishes an UNOFFICIAL pre-release: a one-tap APK
+  # download for trying the app, signed with a throwaway key (see below).
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: >-
+          Publish an UNOFFICIAL pre-release. Throwaway signing key: a later release
+          cannot be installed over it, so moving on means uninstalling it and losing
+          its data. For trying the app, not keeping it.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Every job runs on a pinned image rather than `ubuntu-latest`. The label has
+# already moved once underneath this repo (to 26.04, which Playwright 1.56 does
+# not support), and the emulator action is built and tested against 24.04.
+
+# A newer push supersedes an in-flight pull request run. A run on main is never
+# cancelled: it may be halfway through publishing.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and verify the APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      released: ${{ steps.version.outputs.released }}
+      signing: ${{ steps.signing.outputs.mode }}
+      fingerprint: ${{ steps.verify.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./apps/android/package.json').version")"
+          if ! [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::apps/android/package.json version must be X.Y.Z, found '$version'"
+            exit 1
+          fi
+          # versionCode is major*10000 + minor*100 + patch, which only rises
+          # monotonically while minor and patch stay under 100.
+          if (( BASH_REMATCH[2] > 99 || BASH_REMATCH[3] > 99 )); then
+            echo "::error::minor and patch must stay below 100 (versionCode = major*10000 + minor*100 + patch)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then released=true; else released=false; fi
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+          echo "Android app $version (release exists: $released)"
+
+      - name: Build the web app as a static export
+        run: pnpm --filter @etude/web build:native
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        id: signing
+        env:
+          # The release key is for main and nothing else: a pull request can
+          # change the build, and should not be able to sign with the real key.
+          # Nor does a trial pre-release use it: whatever is published from an
+          # unofficial build must not share an identity with the real app.
+          OFFICIAL_ALLOWED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.prerelease }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/etude.keystore"
+          if [ "$OFFICIAL_ALLOWED" = "true" ] && [ -n "$KEYSTORE_BASE64" ]; then
+            mode=official
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+            key_alias="$KEY_ALIAS"; store_password="$KEYSTORE_PASSWORD"; key_password="$KEY_PASSWORD"
+          else
+            mode=unofficial
+            key_alias=etude-unofficial
+            store_password="$(openssl rand -hex 16)"
+            key_password="$store_password"
+            echo "::add-mask::$store_password"
+            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias "$key_alias" \
+              -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Etude unofficial build" \
+              -storepass "$store_password" -keypass "$key_password"
+            echo "::notice title=Unofficial signing key::This run has no release key (secrets are only used on main). The APK is signed with a throwaway key and cannot be updated in place by a later build."
+          fi
+          {
+            echo "ETUDE_KEYSTORE_FILE=$keystore"
+            echo "ETUDE_KEYSTORE_PASSWORD=$store_password"
+            echo "ETUDE_KEY_ALIAS=$key_alias"
+            echo "ETUDE_KEY_PASSWORD=$key_password"
+          } >> "$GITHUB_ENV"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Put the web build into the Android project
+        run: pnpm --filter @etude/android exec cap sync android
+
+      - name: Assemble the debug and release APKs
+        working-directory: apps/android/android
+        # Maven Central answers "429 Too Many Requests" to a busy runner pool now
+        # and then, and a cold build asks it for everything: a pull request's
+        # Gradle cache is read-only, and `main` has not written one until the
+        # first run on it. Gradle keeps what it did download, so each attempt
+        # starts further along. Only a failed download is retried; a compile
+        # error would fail the same way again, so it stops at once.
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug assembleRelease --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ] || ! grep -qE 'Received status code 429|Could not (GET|HEAD)|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            echo "::warning::A dependency download failed (attempt $attempt of 3); trying again in $((attempt * 45))s."
+            sleep $((attempt * 45))
+          done
+
+      - name: Collect
+        id: collect
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          mkdir -p dist
+          suffix=""; [ "$MODE" = official ] || suffix="-unofficial"
+          cp apps/android/android/app/build/outputs/apk/release/app-release.apk "dist/etude-$VERSION$suffix.apk"
+          cp apps/android/android/app/build/outputs/apk/debug/app-debug.apk "dist/etude-$VERSION-debug.apk"
+          # The one to put on a device. The debug build is for the emulator job.
+          echo "installable=dist/etude-$VERSION$suffix.apk" >> "$GITHUB_OUTPUT"
+          ls -la dist
+
+      # Not just "did Gradle exit 0": see apps/android/scripts/verify-apk.sh for
+      # what is checked and why each of those would otherwise fail quietly.
+      - name: Verify the APKs
+        id: verify
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          # `run` defaults to `bash -e` without pipefail, so without this the
+          # `| tee` below would hide a failing verification behind tee's exit status.
+          set -o pipefail
+          suffix=""; [ "$MODE" = official ] || suffix="-unofficial"
+          bash apps/android/scripts/verify-apk.sh "dist/etude-$VERSION-debug.apk" --version "$VERSION"
+          bash apps/android/scripts/verify-apk.sh "dist/etude-$VERSION$suffix.apk" --release --version "$VERSION" | tee verify.log
+          fingerprint="$(sed -n 's/^  info  signing certificate SHA-256: //p' verify.log | head -1)"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Android $VERSION ($MODE signing)"
+            echo
+            echo "Signing certificate SHA-256: \`$fingerprint\`"
+            echo
+            echo '```'
+            (cd dist && sha256sum ./*.apk)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Both APKs, zipped, for the emulator job to download.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      # The APK on its own, NOT zipped, for a person. GitHub serves every artifact
+      # as a .zip, and an Android installer handed a .zip says "The package archive
+      # file is invalid" — which is what installing the zip above does. Uploaded with
+      # `archive: false` (upload-artifact v7), the artifact is the file itself and is
+      # named after it, so the Actions tab offers etude-<version>-unofficial.apk to
+      # tap. (Downloading from the Actions tab needs a GitHub login; a Release does
+      # not, which is why releases exist.)
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.collect.outputs.installable }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  # The gate: a current Android. The debug build is driven with the full suite
+  # and the release build is installed, launched and checked from outside.
+  #
+  # On an AOSP image, not Google's: a Fire tablet has no Google Play services, and
+  # on the google_apis image they die at random and take the app with them (Android
+  # kills the clients of a provider in a dying process), which made this gate fail
+  # on a fault of the emulator, not of the app.
+  emulator:
+    name: Emulator, Android 14
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-emulator
+        with:
+          api-level: 34
+          target: default
+
+  # Information, not a gate. Android 11 is the base of Fire OS 8, so this is the
+  # nearest a CI runner gets to the tablet — but an emulator image's stock WebView
+  # is whatever it shipped with, not Amazon's. If it is too old for the theme the
+  # run proves the app's guard works on a real old WebView; if it is new enough,
+  # it proves the app runs on Android 11. Either way it is a fact about the
+  # device class, and not something a change to the app should be blocked on.
+  emulator-fire-base:
+    name: Emulator, Android 11 (the Fire OS 8 base, informational)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-emulator
+        with:
+          api-level: 30
+
+  release:
+    name: Publish the release
+    needs: [build, emulator]
+    # Two ways in, and only two. A push to main publishes the official release when
+    # its version has no tag yet. A person pressing "Run workflow" with
+    # `prerelease` on publishes a clearly-labelled trial build, whichever branch
+    # they ran it on. Nothing publishes from a pull request.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main'
+        && needs.build.outputs.released == 'false')
+      || (github.event_name == 'workflow_dispatch' && inputs.prerelease)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse to publish an unofficial build as a release
+        if: needs.build.outputs.signing != 'official' && !inputs.prerelease
+        run: |
+          echo "::error title=No release signing key::Version ${{ needs.build.outputs.version }} has no release yet, but this run had no signing secrets, so its APK is signed with a throwaway key. Publishing it as the release would hand out an app that cannot be updated in place. Either add the four ANDROID_* secrets (apps/android/scripts/make-keystore.sh creates them) and use 'Re-run all jobs' ('Re-run failed jobs' would reuse the unofficial build), or run this workflow by hand with 'Publish an UNOFFICIAL pre-release' on, for a trial build."
+          exit 1
+
+      # For the notes script; the artifacts below are the APKs themselves.
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apks
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+          PRERELEASE: ${{ inputs.prerelease && 'true' || 'false' }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            kind=unofficial
+            name="etude-$VERSION-unofficial.apk"
+            tag="v$VERSION-unofficial.$RUN_NUMBER"
+            title="Étude $VERSION (unofficial trial build $RUN_NUMBER)"
+            # A pre-release is never "latest", and its notes are the warning,
+            # not a changelog.
+            flags=(--prerelease)
+          else
+            kind=official
+            name="etude-$VERSION.apk"
+            tag="$TAG"
+            title="Étude $VERSION"
+            flags=(--latest --generate-notes)
+          fi
+          apk="dist/$name"
+          test -f "$apk"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          checksum="$(cut -d' ' -f1 "dist/$name.sha256")"
+          bash apps/android/scripts/release-notes.sh "$kind" "$VERSION" "$checksum" "$FINGERPRINT" "$GITHUB_SHA" "$RUN_NUMBER" > notes.md
+          gh release create "$tag" "$apk" "dist/$name.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$title" \
+            --notes-file notes.md \
+            "${flags[@]}"

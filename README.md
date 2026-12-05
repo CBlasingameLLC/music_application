@@ -51,6 +51,7 @@ migrating a schema.
 
 ```
 apps/web/        Next.js 15 PWA — the tablet client
+apps/android/    The same app as an installable APK (a Capacitor WebView shell)
 packages/core/   Pure TypeScript domain logic: no DOM, no framework
 packages/content/  Curriculum and public-domain scores
 ```
@@ -75,6 +76,13 @@ the on-screen keyboard. It is not ceremonial: it has already caught two
 failures that typechecked cleanly and passed every unit test — a keyboard that
 silently swallowed every tap, and a diagnostics page that hung forever.
 
+## Android app
+
+Download `etude-<version>.apk` from the [Releases](../../releases) page and open it
+on the tablet: the same app, with no browser around it, working offline. How it is
+built, signed and released, and what has and has not been verified, is in
+[`apps/android/README.md`](apps/android/README.md).
+
 ## Device notes
 
 Target is an Amazon Fire HD 10 (13th gen, Fire OS 8, Silk) with an 88-key
@@ -89,6 +97,12 @@ digital piano. Two things follow from that:
   that feature. Visit `/diagnostics` on the device to find out — and prefer a
   **Bluetooth** MIDI adapter, since USB MIDI has a documented defect on this
   tablet family.
+
+- **Sound is not a general input.** Notes reach the app from MIDI or the
+  on-screen keyboard. The only microphone path is the Independence Lab's fallback,
+  which hears *when* each hand struck, not which notes; a single-note pitch
+  listener exists in code but no screen uses it. **Diagnostics → Microphone**
+  shows whether sound reaches the app at all.
 
 ## Content and copyright
 

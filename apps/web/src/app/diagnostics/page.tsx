@@ -5,12 +5,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { audio } from '@/lib/audio';
 import { MidiStatus } from '@/components/MidiStatus';
 import { LatencyCalibration } from '@/components/LatencyCalibration';
+import { MicTest } from '@/components/MicTest';
 import { input } from '@/lib/input/manager';
 import { requestPersistence, storageEstimate } from '@/db/schema';
 import { exportLog, importLog } from '@/db/log';
 import { formatProbeReport } from '@etude/core';
 import { collectDeviceProbes, withTimeout, type Probe } from '@/lib/device/probes';
 import { useFullscreen, type FullscreenAttempt } from '@/lib/fullscreen';
+import { saveTextFile, wasCancelled } from '@/lib/files';
 
 /**
  * Device capability probe.
@@ -31,6 +33,8 @@ export default function DiagnosticsPage() {
   const [busy, setBusy] = useState(false);
   const fullscreen = useFullscreen();
   const [fullscreenResult, setFullscreenResult] = useState<FullscreenAttempt | null>(null);
+  // The last microphone test, as one line, so "Copy report" says whether sound arrived.
+  const [micSummary, setMicSummary] = useState<string | null>(null);
   // Copy can fail where the Clipboard API is missing or gated, so the report is
   // also offered as selectable text rather than only as a button that might not.
   const [reportText, setReportText] = useState<string | null>(null);
@@ -176,7 +180,8 @@ export default function DiagnosticsPage() {
         ? 'present (not requested)'
         : 'unavailable',
       status: typeof navigator.mediaDevices?.getUserMedia === 'function' ? 'good' : 'warn',
-      note: 'Needed for sung answers in ear training. Permission is only requested when that feature is used.',
+      note: 'Used by the microphone fallback in the Independence Lab, and by the microphone test above. '
+        + 'Permission is only requested when you press one of those.',
     });
 
     // --- Service worker ----------------------------------------------------
@@ -208,9 +213,10 @@ export default function DiagnosticsPage() {
       fullscreenResult
         ? `Full screen test: ${fullscreenResult.ok ? 'worked' : 'did not work'} — ${fullscreenResult.detail}`
         : 'Full screen test: not run',
+      micSummary ?? 'Microphone test: not run',
     ];
     return formatProbeReport(probes, header);
-  }, [probes, fullscreenResult]);
+  }, [probes, fullscreenResult, micSummary]);
 
   const copyReport = useCallback(async () => {
     const text = buildReport();
@@ -256,13 +262,11 @@ export default function DiagnosticsPage() {
 
   const doExport = async () => {
     const json = await exportLog();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `etude-log-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      await saveTextFile(`etude-log-${new Date().toISOString().slice(0, 10)}.json`, json);
+    } catch (err) {
+      if (!wasCancelled(err)) alert(`Could not export the log: ${(err as Error).message}`);
+    }
   };
 
   const doImport = (file: File) => {
@@ -286,6 +290,7 @@ export default function DiagnosticsPage() {
           sourceId={input.hasKind('midi') ? 'midi:all' : 'onscreen'}
           label={input.hasKind('midi') ? 'MIDI keyboard' : 'On-screen keyboard'}
         />
+        <MicTest onSummary={setMicSummary} />
       </div>
 
       <Link

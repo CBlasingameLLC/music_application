@@ -41,7 +41,10 @@ jobs:
 
   e2e:
     name: End-to-end
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest`: that label moved to Ubuntu 26.04, which this
+    # Playwright (1.56) refuses to install its browser dependencies on. Unpin when
+    # Playwright is upgraded to a release that supports the newer image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -81,6 +84,17 @@ jobs:
           BASE_URL: http://localhost:3311
           CHROME_PATH: ''
 
+      # Sound in, attacks out: the microphone path from permission to the page,
+      # in a real Chromium fed a synthesized piano by its fake audio capture. It
+      # shows the app's listening works given a signal, and that a refusal reads
+      # as one. It cannot show that a tablet's microphone delivers a signal;
+      # Diagnostics → Microphone answers that on the device.
+      - name: Microphone test
+        run: pnpm --filter @etude/web test:mic
+        env:
+          BASE_URL: http://localhost:3311
+          CHROME_PATH: ''
+
   # The app against Android-sized screens, headless. This is *emulation*: the
   # real engine at a device's size, touch and pixel ratio — not a device's own
   # browser. It catches layout that does not fit; it cannot catch an old engine,
@@ -88,7 +102,10 @@ jobs:
   # on /diagnostics cover that gap. See apps/web/e2e/README.md.
   android:
     name: Android layout (emulated)
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest`: that label moved to Ubuntu 26.04, which this
+    # Playwright (1.56) refuses to install its browser dependencies on. Unpin when
+    # Playwright is upgraded to a release that supports the newer image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
