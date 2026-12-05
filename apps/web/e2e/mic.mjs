@@ -243,23 +243,54 @@ try {
   await browser.close();
 }
 
-// --- 3. Permission refused: what a person sees -----------------------------------------
+// --- 3. When the microphone cannot be had: what a person sees -----------------------
+//
+// The browser's own refusal is not used here, because it is not one thing: a full
+// Chromium answers a refused prompt with `NotAllowedError`, Playwright's headless
+// shell has no prompt to refuse and answers `NotSupportedError`, and Android's
+// WebView answers `NotAllowedError` when Capacitor denies the request. What the
+// app owes the person is the same wording for the same cause, so each error the
+// platform can throw is thrown at it directly and the words are checked.
 
-browser = await launch(false);
+const CAUSES = [
+  { name: 'NotAllowedError', message: 'Permission denied', says: /blocked/i },
+  { name: 'NotFoundError', message: 'Requested device not found', says: /No microphone was found/ },
+  { name: 'NotReadableError', message: 'Could not start audio source', says: /could not be started/ },
+];
+
+browser = await launch(true);
 try {
-  const ctx = await browser.newContext(contextOptions(DEFAULT_PROFILE, browser.version()));
-  const page = await ctx.newPage();
-  console.log('\n== Diagnostics → Microphone, permission refused ==');
-  await page.goto(`${BASE}/diagnostics`, { waitUntil: 'networkidle' });
-  await page.getByTestId('mic-test-start').click();
-  await page.getByTestId('mic-test-error').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-  const message = (await page.getByTestId('mic-test-error').textContent().catch(() => '')) ?? '';
-  if (/blocked/i.test(message) && /NotAllowedError/.test(message)) ok(`a refusal reads as one: ${message.slice(0, 110)}…`);
-  else bad(`a refusal does not read as one: ${JSON.stringify(message)}`);
+  console.log('\n== Diagnostics → Microphone, when the microphone cannot be had ==');
+  for (const cause of CAUSES) {
+    const ctx = await browser.newContext(contextOptions(DEFAULT_PROFILE, browser.version()));
+    const page = await ctx.newPage();
+    await page.addInitScript(({ name, message }) => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException(message, name));
+    }, cause);
+    await page.goto(`${BASE}/diagnostics`, { waitUntil: 'networkidle' });
+    await page.getByTestId('mic-test-start').click();
+    await page.getByTestId('mic-test-error').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+    const message = (await page.getByTestId('mic-test-error').textContent().catch(() => '')) ?? '';
 
-  const label = (await page.getByTestId('mic-test-start').textContent().catch(() => '')) ?? '';
-  if (/Test the microphone/.test(label)) ok('the button is usable again after a refusal');
-  else bad(`the button is stuck: ${JSON.stringify(label)}`);
+    if (cause.says.test(message) && message.includes(`${cause.name}: ${cause.message}`)) {
+      ok(`${cause.name} reads as: ${message.slice(0, 90)}…`);
+    } else {
+      bad(`${cause.name} does not read right: ${JSON.stringify(message)}`);
+    }
+    const label = (await page.getByTestId('mic-test-start').textContent().catch(() => '')) ?? '';
+    if (/Test the microphone/.test(label)) ok('the button is usable again');
+    else bad(`the button is stuck after ${cause.name}: ${JSON.stringify(label)}`);
+
+    // What goes into Copy report must say it failed, with the browser's own words.
+    await page.getByTestId('copy-report').click();
+    const report = await page.getByTestId('report-text').inputValue().catch(() => '');
+    if (/Microphone test: could not start\./.test(report) && report.includes(cause.name)) {
+      ok('Copy report carries the failure and the error name');
+    } else {
+      bad(`Copy report does not carry the failure: ${JSON.stringify(report.slice(0, 200))}`);
+    }
+    await ctx.close();
+  }
 } finally {
   await browser.close();
 }
