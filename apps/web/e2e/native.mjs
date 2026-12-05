@@ -411,7 +411,11 @@ try {
       // Print what the device actually reported — in an emulator run this is the
       // only look anyone gets at the WebView's real version.
       const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-      for (const label of ['Browser', 'Engine', 'Viewport', 'CSS features', 'Theme', 'Input']) {
+      // The MIDI rows are the answer to whether a MIDI keyboard can reach the app at all
+      // through this WebView: whether the API exists, whether access is granted, and
+      // what it enumerates (nothing, on an emulator, but the first two are the news).
+      for (const label of ['Browser', 'Engine', 'Viewport', 'CSS features', 'Theme', 'Input',
+        'Web MIDI API', 'MIDI access', 'MIDI inputs', 'MIDI outputs', 'getUserMedia']) {
         const at = lines.indexOf(label);
         if (at >= 0) console.log(`  info  ${label}: ${(lines[at + 1] ?? '').slice(0, 150)}`);
       }
